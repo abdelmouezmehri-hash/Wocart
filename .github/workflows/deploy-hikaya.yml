@@ -104,7 +104,25 @@ jobs:
         env:
           STORE_API_KEY: ${{ secrets.STORE_API_KEY }}
           IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
-        run: npm run db:seed:remote
+          MEDIA_HOST: imagekit
+          MEDIA_DELIVERY: imagekit
+          MEDIA_ORIGIN: https://ik.imagekit.io/HIKAYA/stores/hikaya
+          IMAGEKIT_PUBLIC_KEY: public_w2fyV17ElQqdxXyKrEOfobfpJLA=
+          IMAGEKIT_FOLDER: /stores/hikaya
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            let s = fs.readFileSync("scripts/seed-store.ts", "utf8");
+            s = s.replace(
+              "if (!database?.database_id || !bucket?.bucket_name) throw new Error(\"wrangler.toml declares no DB database or MEDIA_BUCKET bucket.\");",
+              "if (!database?.database_id) throw new Error(\"wrangler.toml declares no DB database.\");"
+            ).replace(
+              "r2_buckets: [{ binding: \"MEDIA_BUCKET\", bucket_name: bucket.bucket_name, remote: true }],",
+              "...(bucket?.bucket_name && process.env.MEDIA_HOST !== \"imagekit\" ? { r2_buckets: [{ binding: \"MEDIA_BUCKET\", bucket_name: bucket.bucket_name, remote: true }] } : {}),"
+            );
+            fs.writeFileSync("scripts/seed-store.ts", s, "utf8");
+          '
+          npm run db:seed:remote
 
       - name: Seed admin user (initial_setup)
         if: ${{ inputs.initial_setup == true }}
@@ -112,7 +130,9 @@ jobs:
         env:
           ADMIN_EMAIL: ${{ inputs.admin_email }}
           ADMIN_NAME: ${{ inputs.admin_name }}
-        run: npm run seed:admin:remote
+        run: |
+          (cd ../cod-server && npm run db:migrate:local)
+          npm run seed:admin:remote
 
   deploy-vercel:
     name: Deploy Dashboard & Storefront (Vercel)
