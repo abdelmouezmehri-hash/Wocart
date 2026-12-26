@@ -33,7 +33,7 @@ env:
   COD_DB_NAME: hikaya-db
   COD_SERVER_URL: https://hikaya-api.abdelmouezmehri.workers.dev
   DASHBOARD_URL: https://hikaya-dashboard.vercel.app
-  STOREFRONT_URL: https://hikaya-store.vercel.app
+  STOREFRONT_URL: https://hikaya-store-mouez.vercel.app
 
 jobs:
   deploy-api:
@@ -69,7 +69,7 @@ jobs:
 
             toml = toml.replace(
               /\[env\.production\]\s*\nvars = \{[^\n]+\}/,
-              `[env.production]\nname = "hikaya-api"\nvars = { ENVIRONMENT = "production", WORKER_URL = "https://hikaya-api.abdelmouezmehri.workers.dev", MEDIA_HOST = "imagekit", MEDIA_DELIVERY = "imagekit", MEDIA_ORIGIN = "https://ik.imagekit.io/HIKAYA/stores/hikaya", IMAGEKIT_PUBLIC_KEY = "public_w2fyV17ElQqdxXyKrEOfobfpJLA=", IMAGEKIT_FOLDER = "/stores/hikaya", BETTER_AUTH_URL = "https://hikaya-dashboard.vercel.app/api/auth", WORKER_SELF_URL = "https://hikaya-api.abdelmouezmehri.workers.dev/", ALLOWED_ORIGINS = "https://hikaya-dashboard.vercel.app,https://hikaya-store.vercel.app", STOREFRONT_URL = "https://hikaya-store.vercel.app" }`
+              `[env.production]\nname = "hikaya-api"\nvars = { ENVIRONMENT = "production", WORKER_URL = "https://hikaya-api.abdelmouezmehri.workers.dev", MEDIA_HOST = "imagekit", MEDIA_DELIVERY = "imagekit", MEDIA_ORIGIN = "https://ik.imagekit.io/HIKAYA/stores/hikaya", IMAGEKIT_PUBLIC_KEY = "public_w2fyV17ElQqdxXyKrEOfobfpJLA=", IMAGEKIT_FOLDER = "/stores/hikaya", BETTER_AUTH_URL = "https://hikaya-dashboard.vercel.app/api/auth", WORKER_SELF_URL = "https://hikaya-api.abdelmouezmehri.workers.dev/", ALLOWED_ORIGINS = "https://hikaya-dashboard.vercel.app,https://hikaya-store-mouez.vercel.app", STOREFRONT_URL = "https://hikaya-store-mouez.vercel.app" }`
             );
             fs.writeFileSync("cod-server/wrangler.toml", toml, "utf8");
           '
