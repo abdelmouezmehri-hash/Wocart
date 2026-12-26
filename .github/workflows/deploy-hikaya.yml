@@ -1,0 +1,168 @@
+name: Deploy HIKAYA (Cloudflare + Vercel)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      initial_setup:
+        description: "Run one-time secrets sync, store seed, and admin user seed"
+        required: false
+        type: boolean
+        default: false
+      admin_email:
+        description: "Admin email (only used when initial_setup is true)"
+        required: false
+        type: string
+        default: "abdelmouezmehri@gmail.com"
+      admin_name:
+        description: "Admin name (only used when initial_setup is true)"
+        required: false
+        type: string
+        default: "HIKAYA Admin"
+
+concurrency:
+  group: deploy-hikaya-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  COD_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  COD_DB_NAME: hikaya-db
+  COD_SERVER_URL: https://hikaya-api.abdelmouezmehri.workers.dev
+  DASHBOARD_URL: https://hikaya-dashboard.vercel.app
+  STOREFRONT_URL: https://hikaya-store.vercel.app
+
+jobs:
+  deploy-api:
+    name: Deploy API (Cloudflare Workers + D1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Generate cod-server/wrangler.toml from example
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            let toml = fs.readFileSync("cod-server/wrangler.toml.example", "utf8");
+            toml = toml
+              .replace(/database_name = "codflow-os-db"/g, "database_name = \"hikaya-db\"")
+              .replace(/database_id = "00000000-0000-0000-0000-000000000000"/g, "database_id = \"4f5b697d-9255-4cc9-ae32-ec1f92365095\"")
+              .replace(/id = "00000000000000000000000000000000"/g, "id = \"a906ac0f50454b5cbb0ab077215c39e8\"")
+              .replace(/queue\s*=\s*"codflow-events"/g, "queue = \"hikaya-events\"");
+
+            toml = toml.replace(/(\[\[.*?kv_namespaces\]\]\s*\nbinding = "OAUTH_KV"\s*\nid = ")[^"]+(")/g, (_, pre, post) => {
+              return pre + "18eeef318ee14526b066a2722fb3f27c" + post;
+            });
+
+            toml = toml.replace(
+              /\[env\.production\]\s*\nvars = \{[^\n]+\}/,
+              `[env.production]\nname = "hikaya-api"\nvars = { ENVIRONMENT = "production", WORKER_URL = "https://hikaya-api.abdelmouezmehri.workers.dev", MEDIA_HOST = "imagekit", MEDIA_DELIVERY = "imagekit", MEDIA_ORIGIN = "https://ik.imagekit.io/HIKAYA/stores/hikaya", IMAGEKIT_PUBLIC_KEY = "public_w2fyV17ElQqdxXyKrEOfobfpJLA=", IMAGEKIT_FOLDER = "/stores/hikaya", BETTER_AUTH_URL = "https://hikaya-dashboard.vercel.app/api/auth", WORKER_SELF_URL = "https://hikaya-api.abdelmouezmehri.workers.dev/", ALLOWED_ORIGINS = "https://hikaya-dashboard.vercel.app,https://hikaya-store.vercel.app", STOREFRONT_URL = "https://hikaya-store.vercel.app" }`
+            );
+            fs.writeFileSync("cod-server/wrangler.toml", toml, "utf8");
+          '
+
+      - name: Apply D1 migrations (remote)
+        working-directory: cod-server
+        run: npm run db:migrate:remote
+
+      - name: Deploy API Worker to Cloudflare
+        working-directory: cod-server
+        run: npx wrangler deploy --env production
+
+      - name: Set Worker secrets (initial_setup)
+        if: ${{ inputs.initial_setup == true }}
+        working-directory: cod-server
+        env:
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          AUTH_FORWARD_SECRET: ${{ secrets.AUTH_FORWARD_SECRET }}
+          MCP_LOGIN_TICKET_SECRET: ${{ secrets.MCP_LOGIN_TICKET_SECRET }}
+          REVIEW_UPLOAD_SECRET: ${{ secrets.REVIEW_UPLOAD_SECRET }}
+          IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
+        run: |
+          printf '%s' "$BETTER_AUTH_SECRET" | npx wrangler secret put BETTER_AUTH_SECRET --env production
+          printf '%s' "$AUTH_FORWARD_SECRET" | npx wrangler secret put AUTH_FORWARD_SECRET --env production
+          printf '%s' "$MCP_LOGIN_TICKET_SECRET" | npx wrangler secret put MCP_LOGIN_TICKET_SECRET --env production
+          printf '%s' "$REVIEW_UPLOAD_SECRET" | npx wrangler secret put REVIEW_UPLOAD_SECRET --env production
+          printf '%s' "$IMAGEKIT_PRIVATE_KEY" | npx wrangler secret put IMAGEKIT_PRIVATE_KEY --env production
+
+      - name: Seed store and default data (initial_setup)
+        if: ${{ inputs.initial_setup == true }}
+        working-directory: cod-server
+        env:
+          STORE_API_KEY: ${{ secrets.STORE_API_KEY }}
+          IMAGEKIT_PRIVATE_KEY: ${{ secrets.IMAGEKIT_PRIVATE_KEY }}
+        run: npm run db:seed:remote
+
+      - name: Seed admin user (initial_setup)
+        if: ${{ inputs.initial_setup == true }}
+        working-directory: cod-client-astro
+        env:
+          ADMIN_EMAIL: ${{ inputs.admin_email }}
+          ADMIN_NAME: ${{ inputs.admin_name }}
+        run: npm run seed:admin:remote
+
+  deploy-vercel:
+    name: Deploy Dashboard & Storefront (Vercel)
+    needs: deploy-api
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Build and deploy Dashboard to Vercel
+        working-directory: cod-client-astro
+        env:
+          DEPLOY_TARGET: vercel
+          PUBLIC_API_URL: https://hikaya-api.abdelmouezmehri.workers.dev
+          COD_SERVER_URL: https://hikaya-api.abdelmouezmehri.workers.dev
+          AUTH_FORWARD_SECRET: ${{ secrets.AUTH_FORWARD_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_orkq0aTKxjGKUmFy2AM09ng4
+          VERCEL_PROJECT_ID: prj_z62DFFSncoE6oMVE6XhpAGtV0nEr
+        run: |
+          mkdir -p .vercel
+          printf '{"projectId":"%s","orgId":"%s"}\n' "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
+          npm run build
+          npx vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: Install Theme-00 dependencies
+        working-directory: cod-astro/theme-00
+        run: npm ci
+
+      - name: Build and deploy Storefront to Vercel
+        working-directory: cod-astro/theme-00
+        env:
+          DEPLOY_TARGET: vercel
+          COD_SERVER_URL: https://hikaya-api.abdelmouezmehri.workers.dev
+          STORE_API_KEY: ${{ secrets.STORE_API_KEY }}
+          ASTRO_KEY: ${{ secrets.ASTRO_KEY }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_orkq0aTKxjGKUmFy2AM09ng4
+          VERCEL_PROJECT_ID: prj_0pZpyrap3CnK3F0Lu94VkGNs0ZtM
+        run: |
+          mkdir -p .vercel
+          printf '{"projectId":"%s","orgId":"%s"}\n' "$VERCEL_PROJECT_ID" "$VERCEL_ORG_ID" > .vercel/project.json
+          npm run build:vercel
+          npx vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
